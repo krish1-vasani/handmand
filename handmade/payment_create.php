@@ -1,0 +1,12 @@
+<?php require 'config.php';need('Customer');header('Content-Type: application/json');
+if(RAZORPAY_KEY_ID==='rzp_test_REPLACE_ME'||RAZORPAY_KEY_SECRET==='REPLACE_ME'){http_response_code(500);echo json_encode(['ok'=>false,'message'=>'Razorpay Test API keys are not configured in config.php.']);exit;}
+if($_SERVER['REQUEST_METHOD']!=='POST'){http_response_code(405);echo json_encode(['ok'=>false,'message'=>'Invalid request.']);exit;}
+$u=user();$addr=trim($_POST['addr']??'');if(strlen($addr)<10){echo json_encode(['ok'=>false,'message'=>'Please enter a complete shipping address.']);exit;}
+$rows=q("SELECT ci.qty,p.* FROM cart_items ci JOIN products p ON p.productID=ci.productID WHERE ci.customerID=?",[$u['id']])->fetchAll();if(!$rows){echo json_encode(['ok'=>false,'message'=>'Your cart is empty.']);exit;}
+$total=0;foreach($rows as $r){if($r['status']!=='Available'||$r['stockQuantity']<$r['qty']){echo json_encode(['ok'=>false,'message'=>'Not enough stock for '.$r['productName'].'.']);exit;}$total+=(float)$r['price']*(int)$r['qty'];}
+$amount=(int)round($total*100);$receipt='HC'.date('ymdHis').strtoupper(bin2hex(random_bytes(3)));
+$payload=json_encode(['amount'=>$amount,'currency'=>'INR','receipt'=>$receipt,'notes'=>['customer_id'=>(string)$u['id'],'shipping_address'=>$addr]]);
+$ch=curl_init('https://api.razorpay.com/v1/orders');curl_setopt_array($ch,[CURLOPT_RETURNTRANSFER=>true,CURLOPT_POST=>true,CURLOPT_POSTFIELDS=>$payload,CURLOPT_HTTPHEADER=>['Content-Type: application/json'],CURLOPT_USERPWD=>RAZORPAY_KEY_ID.':'.RAZORPAY_KEY_SECRET,CURLOPT_TIMEOUT=>20]);$raw=curl_exec($ch);$code=curl_getinfo($ch,CURLINFO_HTTP_CODE);$err=curl_error($ch);curl_close($ch);
+if($raw===false||$code<200||$code>=300){error_log('Razorpay create order: '.$err.' '.$raw);echo json_encode(['ok'=>false,'message'=>'Razorpay could not create the payment order.']);exit;}
+$r=json_decode($raw,true);if(empty($r['id'])){echo json_encode(['ok'=>false,'message'=>'Invalid response from Razorpay.']);exit;}
+$_SESSION['rzp_pending']=['order_id'=>$r['id'],'customer_id'=>$u['id'],'amount'=>$total,'address'=>$addr,'latitude'=>(isset($_POST['latitude'])&&is_numeric($_POST['latitude'])&&abs((float)$_POST['latitude'])<=90)?(float)$_POST['latitude']:null,'longitude'=>(isset($_POST['longitude'])&&is_numeric($_POST['longitude'])&&abs((float)$_POST['longitude'])<=180)?(float)$_POST['longitude']:null,'created_at'=>time()];echo json_encode(['ok'=>true,'key'=>RAZORPAY_KEY_ID,'order_id'=>$r['id'],'amount'=>$amount,'currency'=>'INR']);
